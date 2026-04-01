@@ -1,0 +1,539 @@
+拒审渣的查数sql​
+
+1. 功能使用情况指标统计​
+1.1 客户视角的操作流程：​
+
+1.2 涉及到的表：​
+
+a. 用户操作打点表：mysql_10523_xiaomi_ad.xiaomi_ad.user_operation_record​
+i. 用于筛选操作时间、操作平台、操作类型？4001​
+b. 调用梵高的AI素材生产记录表：
+mysql_10523_xiaomi_ad.xiaomi_ad.material_generation_record​
+i. 用于筛选生产任务时间、AI素材有效状态、展示状态、最终审核状态​
+1. show_status 展示状态：​
+a. 1：待美化​
+
+b. 2：美化中​
+c. 3：美化成功​
+d. 4：美化失败（美观度模型拒审）​
+e. 8：美观度模型过审 且 客户已采纳，即：进入人审的数量​
+所以 show_status = 8 等价于 final_audit_status in (1,2,3,11)​
+2. final_audit_status 最终审核状态​
+a. 1：L1等级，通过​
+b. 2：L2等级，通过​
+c. 3：L3-1等级，通过但限制投放​
+d. 11：渣素材，不通过​
+c. 广告维表：hive_zjyprc_hadoop.miuiads.miui_ad_info​
+i. 用于筛选App广告，剔除快应用和网址​
+
+1.3 指标拆解​
+
+a. 综合使用率 = 美化点击率 X 美观度模型过审率 X 客户采纳率​
+但这儿，其实还不严谨，客户采纳以后，还有一道是媒体人审，可能媒体人审还是被拒审
+所以，端到端的应该是：美化点击率 X 美观度模型过审率 X 客户采纳率 X 媒体人审通过率
+b. 美化点击率​
+i. 分子：美化中 + 美化成功 + 美化失败 + 客户已采纳​
+1. show_stauts in ( 2, 3, 4, 8)​
+ii. 分母：待美化 + 美化中 + 美化成功 + 美化失败 + 客户已采纳​
+1. show_stauts in ( 1, 2, 3, 4, 8)​
+c. 美观度模型过审率
+i. 分子：进入人审的数量 + 美化成功​
+1. show_status in (8, 3)​
+ii. 分母：美化失败 + 进入人审的数量 + 美化成功​
+1. show_status in (4, 8, 3)​
+为什么这儿的分母不是美化点击率的分子？
+因为美化中（2）不能算进来​
+d. 客户采纳率​
+i. 分子：所有进入媒体人审的数量
+
+1. final_audit_status in (1,2,3,11)​
+ii. 分母：美化成功 + 所有进入媒体人审的数量​
+1. show_status = 3 + final_audit_status in (1,2,3,11)​
+e. 媒体人审通过率
+i. 分子：人审中不等于拒审的数量
+1. final_audit_status in (1,2,3)​
+ii. 分母：所有进入媒体人审的数量
+1. final_audit_status in (1,2,3,11)​
+
+2. 功能使用情况（总数）​
+
+2.1 API端建广（operation_type = 2）​
+2.1.1 审核状态（排除淘宝api端）​
+代码块​
+1
+
+with web_operation as (
+
+2
+
+select distinct ad_creative_id
+
+3
+
+from
+
+4
+
+where operation_platform = 2
+
+5
+
+and operation_type = 4001
+
+6
+
+and operation_time between '2026-02-26 10:00:00' and '2026-03-05 00:00:00'
+
+7
+
+mysql_10523_xiaomi_ad.xiaomi_ad.user_operation_record
+
+)
+
+8
+9
+
+select show_status,final_audit_result
+
+10
+
+,count(1)
+
+11
+
+from mysql_10523_xiaomi_ad.xiaomi_ad.material_generation_record a
+
+12
+
+inner join hive_zjyprc_hadoop.miuiads.miui_ad_info b
+
+13
+
+inner join web_operation c on a.ad_report_id =c.ad_creative_id
+
+14
+
+where a.create_time between '2026-02-26 10:00:00' and '2026-03-05 00:00:00'
+
+15
+
+and createtime between '2026-02-26 10:00:00' and '2026-03-05 00:00:00'
+
+16
+
+--and deleted = 0
+
+17
+
+and show_status =8
+
+18
+
+and b.appid <1000000000000000000
+
+19
+
+and b.appid !=0
+
+20
+
+--and accountindustry not in (8,12159)
+
+21
+
+--and accountsecondindustry !=51
+
+22
+
+and appid not in (1023)
+
+23
+
+and display_type in (32,36,37,38)
+
+24
+
+group by 1,2
+
+on a.ad_report_id =b.adid
+
+2.1.2 已确认（排除淘宝api端）​
+代码块​
+1
+
+with web_operation as (
+
+2
+
+select distinct ad_creative_id
+
+3
+
+from
+
+4
+
+where operation_platform = 2
+
+5
+
+and operation_type = 4001
+
+6
+
+and operation_time between '2026-02-26 10:00:00' and '2026-03-05 00:00:00'
+
+7
+
+mysql_10523_xiaomi_ad.xiaomi_ad.user_operation_record
+
+)
+
+8
+9
+
+select show_status
+
+10
+
+,count(1)
+
+11
+
+from mysql_10523_xiaomi_ad.xiaomi_ad.material_generation_record a
+
+12
+
+inner join hive_zjyprc_hadoop.miuiads.miui_ad_info b
+
+13
+
+inner join web_operation c on a.ad_report_id =c.ad_creative_id
+
+14
+
+where a.create_time between '2026-02-26 10:00:00' and '2026-03-05 00:00:00'
+
+15
+
+and createtime between '2026-02-26 10:00:00' and '2026-03-05 00:00:00'
+
+16
+
+--and deleted = 0
+
+17
+
+and show_status =8
+
+18
+
+and b.appid <1000000000000000000
+
+19
+
+and b.appid !=0
+
+20
+
+--and accountindustry not in (8,12159)
+
+21
+
+--and accountsecondindustry !=51
+
+22
+
+and appid not in (1023)
+
+23
+
+and display_type in (32,36,37,38)
+
+24
+
+group by 1
+
+on a.ad_report_id =b.adid
+
+2.1.3 展示状态（排除淘宝api端）​
+代码块​
+1
+
+with web_operation as (
+
+2
+
+select distinct ad_creative_id
+
+3
+
+from
+
+4
+
+where operation_platform = 2
+
+5
+
+and operation_type = 4001
+
+6
+
+and operation_time between '2026-02-26 10:00:00' and '2026-03-05 00:00:00'
+
+7
+
+mysql_10523_xiaomi_ad.xiaomi_ad.user_operation_record
+
+)
+
+8
+9
+
+select show_status
+
+10
+
+,count(1)
+
+11
+
+from mysql_10523_xiaomi_ad.xiaomi_ad.material_generation_record a
+
+12
+
+inner join hive_zjyprc_hadoop.miuiads.miui_ad_info b
+
+on a.ad_report_id =b.adid
+
+13
+
+inner join web_operation c on a.ad_report_id =c.ad_creative_id
+
+14
+
+where a.create_time between '2026-02-26 10:00:00' and '2026-03-05 00:00:00'
+
+15
+
+and createtime between '2026-02-26 10:00:00' and '2026-03-05 00:00:00'
+
+16
+
+and deleted = 0
+
+17
+
+and show_status !=8
+
+18
+
+and b.appid <1000000000000000000
+
+19
+
+and b.appid !=0
+
+20
+
+--and accountindustry not in (8,12159)
+
+21
+
+--and accountsecondindustry !=51
+
+22
+
+and appid not in (1023)
+
+23
+
+and display_type in (32,36,37,38)
+
+24
+
+group by 1
+
+2.2 Web端建广（operation_type = 1）​
+2.2.1 审核状态（排除淘宝web端）​
+代码块​
+1
+
+with web_operation as (
+
+2
+
+select distinct ad_creative_id
+
+3
+
+from
+
+4
+
+where operation_platform = 1
+
+5
+
+and operation_type = 4001
+
+6
+
+and operation_time between '2026-02-26 10:00:00' and '2026-03-05 00:00:00'
+
+7
+
+mysql_10523_xiaomi_ad.xiaomi_ad.user_operation_record
+
+)
+
+8
+9
+
+select show_status,final_audit_result
+
+10
+
+,count(1)
+
+11
+
+from mysql_10523_xiaomi_ad.xiaomi_ad.material_generation_record a
+
+12
+
+inner join hive_zjyprc_hadoop.miuiads.miui_ad_info b
+
+13
+
+inner join web_operation c on a.ad_report_id =c.ad_creative_id
+
+14
+
+where a.create_time between '2026-02-26 10:00:00' and '2026-03-05 00:00:00'
+
+15
+
+and createtime between '2026-02-26 10:00:00' and '2026-03-05 00:00:00'
+
+16
+
+--and deleted = 0
+
+17
+
+and show_status =8
+
+18
+
+and b.appid <1000000000000000000
+
+19
+
+and b.appid !=0
+
+20
+
+--and accountindustry not in (8,12159)
+
+21
+
+--and accountsecondindustry !=51
+
+22
+
+and appid not in (1023)
+
+23
+
+and display_type in (32,36,37,38)
+
+24
+
+group by 1,2
+
+on a.ad_report_id =b.adid
+
+3. 功能使用情况（by核代XApp）​
+代码块​
+1
+
+with get_corecompanyname as(
+
+2
+
+select
+
+3
+
+adid
+
+4
+
+,corecompanyname
+
+5
+
+,appid
+
+6
+7
+
+from hive_zjyprc_hadoop.miuiads.miui_ad_info
+)
+
+8
+9
+
+select
+
+10
+
+corecompanyname
+
+11
+
+,appid
+
+12
+
+,show_status
+
+13
+
+,count(adid)
+
+14
+
+from mysql_10523_xiaomi_ad.xiaomi_ad.material_generation_record c
+
+15
+
+inner join get_corecompanyname d on c.ad_report_id=d.adid
+
+16
+
+where create_time between '2026-03-24 00:00:00' and '2026-03-25 00:00:00'
+
+17
+
+and deleted = 0
+
+18
+
+and show_status in (1,2,3,4,8)
+
+19
+
+and d.appid <1000000000000000000
+
+20
+
+and d.appid !=0
+
+21
+
+group by 1,2,3,4
+
+
